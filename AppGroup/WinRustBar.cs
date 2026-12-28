@@ -40,6 +40,61 @@ internal static class WinRustBar {
         return p.X >= r.left && p.X < r.right && p.Y >= r.top && p.Y < r.bottom;
     }
 
+    // ───────────── which group's icon sits at a given x ─────────────
+
+    private static readonly object SlotGate = new();
+    private static (string name, int left, int right)[] _slots = Array.Empty<(string, int, int)>();
+    private static long _slotStamp;
+    private static DateTime _slotFileStamp = DateTime.MinValue;
+
+    /// <summary>
+    /// The group whose icon covers this screen x, according to the slot table the AppGroup integration in WinRust
+    /// exports (%APPDATA%\topbar-taskband\appgroup-slots.txt: one "name|left|right" per line, thousandths of the bar
+    /// width). False when the point is not on a group icon — bar background, a plain pinned app, or no table yet.
+    /// </summary>
+    public static bool TryGetSlotGroup(int x, out string group) {
+        group = "";
+        if (!TryGet(out NativeMethods.RECT bar)) return false;
+        int w = bar.right - bar.left;
+        if (w <= 0) return false;
+        var slots = Slots();
+        if (slots.Length == 0) return false;
+        int permille = (int)Math.Round((x - bar.left) * 1000.0 / w);
+        foreach (var s in slots) {
+            if (permille >= s.left && permille <= s.right) { group = s.name; return true; }
+        }
+        return false;
+    }
+
+    private static (string name, int left, int right)[] Slots() {
+        long now = Environment.TickCount64;
+        lock (SlotGate) {
+            if (now - _slotStamp < 500) return _slots;
+            _slotStamp = now;
+            try {
+                string path = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "topbar-taskband", "appgroup-slots.txt");
+                if (!System.IO.File.Exists(path)) { _slots = Array.Empty<(string, int, int)>(); return _slots; }
+                var stamp = System.IO.File.GetLastWriteTimeUtc(path);
+                if (stamp == _slotFileStamp && _slots.Length > 0) return _slots;
+                _slotFileStamp = stamp;
+                var list = new System.Collections.Generic.List<(string, int, int)>();
+                foreach (string raw in System.IO.File.ReadAllLines(path)) {
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line[0] == '#') continue;
+                    string[] parts = line.Split('|');
+                    if (parts.Length < 3) continue;
+                    if (int.TryParse(parts[1].Trim(), out int l) && int.TryParse(parts[2].Trim(), out int r))
+                        list.Add((parts[0].Trim(), l, r));
+                }
+                _slots = list.ToArray();
+                return _slots;
+            }
+            catch { _slots = Array.Empty<(string, int, int)>(); return _slots; }
+        }
+    }
+
     private static bool FindBar(out NativeMethods.RECT barRect) {
         barRect = default;
         IntPtr h = IntPtr.Zero;

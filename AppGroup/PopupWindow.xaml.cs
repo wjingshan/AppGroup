@@ -985,9 +985,22 @@ namespace AppGroup {
             _winRustWatch.Tick += (s, e) => {
                 try {
                     if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
-                    if (_lastClickAt > _shownAt && (DateTime.Now - _lastClickAt).TotalSeconds < 1.5) {
+                    if (_lastClickAt > _shownAt && _lastClickAt != _handledClickAt) {
+                        _handledClickAt = _lastClickAt;
                         var p = _lastClickPos;
-                        if (WinRustBar.Contains(p)) { _awayMs = 0; return; }   // on the bar: opening / switching is handled elsewhere
+                        if (WinRustBar.Contains(p)) {
+                            // A click on the bar closes the popup — unless it landed on another group's icon, which belongs
+                            // to the extension: that click reopens the popup for the new group, so closing here would only
+                            // add a flash. Pointing at a group icon while its own group is open is a toggle, so it closes.
+                            if (WinRustBar.TryGetSlotGroup(p.X, out string slotGroup) &&
+                                !string.Equals(slotGroup, _groupFilter, StringComparison.OrdinalIgnoreCase)) {
+                                _awayMs = 0;
+                                return;
+                            }
+                            Trace("watch-bar-click-close slot=" + _groupFilter);
+                            CloseAllPopups();
+                            return;
+                        }
                         IntPtr h = NativeMethods.WindowFromPoint(p);
                         if (h != IntPtr.Zero) {
                             NativeMethods.GetWindowThreadProcessId(h, out uint pid);
@@ -2963,6 +2976,7 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
         private bool _isLoaded = false;
         private bool _isCardLayout;
         private DateTime _shownAt = DateTime.MinValue;   // when this popup last became visible (WinRust watchdog)
+        private DateTime _handledClickAt = DateTime.MinValue;   // last click the watchdog already acted on
         private DispatcherTimer _winRustWatch;
         private int _awayMs;
 
