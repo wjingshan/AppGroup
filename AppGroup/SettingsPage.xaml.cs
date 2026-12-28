@@ -85,6 +85,7 @@ namespace AppGroup {
                     "Light" => 0,
                     "Dark" => 1,
                     "AppMode" => 2,
+                    "WinRust" => 4,
                     _ => 3  // "WindowsMode"
                 };
                 AccentBackgroundToggle.IsOn = _settings.PopupAccentBackground;

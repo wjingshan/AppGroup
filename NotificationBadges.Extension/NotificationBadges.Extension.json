@@ -1,8 +1,8 @@
 {
   "id": "NotificationBadges",
-  "name": "Notification Badges",
-  "description": "Badge on pinned groups, and a dot on the app in the popup, when an app in the group has notifications",
-  "version": "1.0.0",
+  "name": "通知角标",
+  "description": "分组内有应用收到通知时，在固定的分组上显示角标，并在弹窗内对应应用上显示红点",
+  "version": "1.1.0",
   "author": "shawnm07",
   "changelog": [
     {
@@ -24,8 +24,8 @@
     {
       "key": "taskbarBadges",
       "type": "toggle",
-      "label": "Taskbar badges",
-      "description": "Show a red count badge on pinned groups",
+      "label": "任务栏角标",
+      "description": "在固定的分组图标上显示红色数字角标",
       "default": true,
       "category": "Badges",
       "row": "kinds"
@@ -33,8 +33,8 @@
     {
       "key": "popupDots",
       "type": "toggle",
-      "label": "Popup dots",
-      "description": "Show a red dot on an app's icon in the popup",
+      "label": "弹窗红点",
+      "description": "在弹窗内应用图标上显示红点",
       "default": true,
       "category": "Badges",
       "row": "kinds"

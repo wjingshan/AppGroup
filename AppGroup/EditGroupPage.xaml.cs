@@ -687,7 +687,7 @@ namespace AppGroup {
                         GroupColComboBox.Items.Add(i.ToString());
 
                     if (ExeFiles.Count > 3)
-                        GroupColComboBox.SelectedItem = lastSelectedItem ?? "3";
+                        GroupColComboBox.SelectedItem = lastSelectedItem ?? DefaultColumnsFor(ExeFiles.Count).ToString();
                     else
                         GroupColComboBox.SelectedItem = ExeFiles.Count.ToString();
                 }
@@ -703,6 +703,13 @@ namespace AppGroup {
         }
         // Columns offered: 1..item count. A single folder that opens directly styles the folder's own popup,
         // which lists many items, so it gets 1..DIRECT_MAX_COLUMNS. The wanted value is clamped into the range.
+        // A group with many items starts wider than tall: three columns of forty icons would be one long strip.
+        private static int DefaultColumnsFor(int itemCount) {
+            if (itemCount <= 3) return Math.Max(1, itemCount);
+            int cols = (int)Math.Ceiling(Math.Sqrt(itemCount * 2.2));   // aims at a panel about twice as wide as tall
+            return Math.Clamp(cols, 3, 12);
+        }
+
         private void FillColumnItems(string preferred) {
             int max = _direct ? DIRECT_MAX_COLUMNS : ExeFiles.Count;
             GroupColComboBox.Items.Clear();

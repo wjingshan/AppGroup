@@ -502,6 +502,14 @@ namespace AppGroup {
             }
         }
 
+        // Called right before a restart: tearing down windows that are still visible makes csrss
+        // raise a 0xC0000005 hard error ("Exception Processing Message 0xC0000005"), which shows as
+        // a "系统错误" box. Hidden windows tear down cleanly, so hide everything first.
+        public void HideWindowsForExit() {
+            try { HideMainWindow(); } catch { }
+            try { HidePopupWindow(); } catch { }
+        }
+
         private void HidePopupWindow() {
             try {
                 if (popupWindow != null) {

@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "Selecciona el tema de la ventana emergente",
   "PopupThemeAppMode.Content": "Modo aplicación",
   "PopupThemeWindowsMode.Content": "Modo Windows",
+  "PopupThemeWinRust.Content": "Barra de WinRust",
   "SettingsAccentBackground.Text": "Fondo con color de énfasis",
   "SettingsAccentBackgroundDesc.Text": "Usar el color de énfasis de Windows como fondo de la ventana emergente",
   "SettingsAccentBackgroundInfo.Text": "Solo disponible cuando el tema de la ventana emergente es el modo Windows",

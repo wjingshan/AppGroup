@@ -84,6 +84,12 @@ namespace AppGroup {
         // Fire-and-forget version for heavy operations
         public static void ForceTaskbarUpdateAsync() {
             _ = Task.Run(async () => {
+                // With WinRust the bar is not Explorer's: restarting Explorer cannot refresh it and would only
+                // disturb the shell, so just ask the shell to re-read the pinned shortcuts.
+                if (WinRustBar.IsActive) {
+                    await TryRefreshTaskbarWithoutRestart();
+                    return;
+                }
                 if (!await _semaphore.WaitAsync(100)) // Quick timeout
                     return;
                 

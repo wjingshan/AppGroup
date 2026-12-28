@@ -205,6 +205,11 @@ namespace AppGroup {
         private UISettings _uiSettings;
         private bool _isUISettingsSubscribed = false;
 
+        // Surface last pushed onto MainGrid for the "WinRust" popup theme, so re-opens do not re-realise templates.
+        private bool _barSurfaceApplied;
+        private ElementTheme _barSurfaceTheme;
+        private Windows.UI.Color _barSurfaceColor;
+
 
         private CancellationTokenSource _iconLoadCts = new CancellationTokenSource();
         private readonly List<Task> _backgroundTasks = new List<Task>();
@@ -273,6 +278,8 @@ namespace AppGroup {
             if (!useFileMode) {
                 _hwnd = WindowNative.GetWindowHandle(this);
                 SubclassWindow();
+                // 构造阶段 HWND 可能尚未就绪；消息泵起来后再补装一次，避免 IPC 永远进不来
+                this.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => EnsureSubclassed());
             }
 
             //try { this.AppWindow.IsShownInSwitchers = false; } catch (NotImplementedException) { }
@@ -706,15 +713,31 @@ namespace AppGroup {
             return false;
         }
 
+        private bool _subclassed;
         private void SubclassWindow() {
             try {
-                _subclassProc = new NativeMethods.SubclassProc(SubclassProc);
+                if (_hwnd == IntPtr.Zero) _hwnd = WindowNative.GetWindowHandle(this);
+                if (_hwnd == IntPtr.Zero) { Trace("subclass-no-hwnd"); return; }
+                _subclassProc ??= new NativeMethods.SubclassProc(SubclassProc);
                 bool success = NativeMethods.SetWindowSubclass(_hwnd, _subclassProc, SUBCLASS_ID, IntPtr.Zero);
-                Debug.WriteLine(success ? "Window subclassed successfully" : $"Failed to subclass window. Error: {Marshal.GetLastWin32Error()}");
+                _subclassed = success;
+                int err = success ? 0 : Marshal.GetLastWin32Error();
+                Trace($"subclass ok={success} hwnd=0x{_hwnd.ToInt64():X} err={err}");
             }
             catch (Exception ex) {
-                Debug.WriteLine($"Failed to subclass window: {ex.Message}");
+                Trace("subclass-ex " + ex.Message);
             }
+        }
+
+        // 每次显示前确认子类化仍然挂在当前 HWND 上：构造时 HWND 未必就绪、失败只写 Debug 输出，
+        // 会导致后续 WM_COPYDATA 请求进不到 SubclassProc（表现为悬停/点击完全无响应）。
+        private void EnsureSubclassed() {
+            try {
+                IntPtr cur = WindowNative.GetWindowHandle(this);
+                if (cur == IntPtr.Zero) return;
+                if (cur != _hwnd || !_subclassed) { _hwnd = cur; SubclassWindow(); }
+            }
+            catch (Exception ex) { Trace("ensuresub-ex " + ex.Message); }
         }
 
         private IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, IntPtr uIdSubclass, IntPtr dwRefData) {
@@ -729,10 +752,12 @@ namespace AppGroup {
                 try {
                     NativeMethods.COPYDATASTRUCT cds = (NativeMethods.COPYDATASTRUCT)Marshal.PtrToStructure(
                         lParam, typeof(NativeMethods.COPYDATASTRUCT));
-                    if (cds.dwData == (IntPtr)100) {
+                    if (cds.dwData == (IntPtr)100 || cds.dwData == (IntPtr)101) {
                         string raw = Marshal.PtrToStringUni(cds.lpData);
                         string groupName = raw;
                         NativeMethods.POINT? parsedClickPos = null;
+                        int kind = (int)cds.dwData;   // 100 = pinned icon click, 101 = hover open (HoverOpen extension)
+                        Trace("copydata kind=" + kind + " raw=" + raw);
 
                         int sep = raw.IndexOf('|');
                         if (sep >= 0) {
@@ -773,7 +798,7 @@ namespace AppGroup {
                         //                   });
 
 
-                        this.DispatcherQueue.TryEnqueue(async () => await OpenGroupAtAsync(groupName, parsedClickPos, fromClick: true));
+                        this.DispatcherQueue.TryEnqueue(async () => await OpenGroupAtAsync(groupName, parsedClickPos, fromClick: true, source: "pinned", fromHover: kind == 101));
                     }
                 }
                 catch (Exception ex) {
@@ -785,25 +810,39 @@ namespace AppGroup {
 
         private void Trace(string tag) {
             NativeMethods.GetWindowRect(this.GetWindowHandle(), out var r);
-            Debug.WriteLine($"[T {DateTime.Now:ss.fff}] {tag} | inst={GetHashCode()} group={_groupFilter} vis={AppWindow.IsVisible} " +
-                $"rect={r.left},{r.top} {r.right - r.left}x{r.bottom - r.top} open={_isPopupCurrentlyOpen} closing={_isClosing} loaded={_isLoaded} items={PopupItems.Count}");
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            var fgCls = new System.Text.StringBuilder(64);
+            if (fg != IntPtr.Zero) NativeMethods.GetClassName(fg, fgCls, 64);
+            var cu = new NativeMethods.POINT();
+            NativeMethods.GetCursorPos(out cu);
+            string line = $"[T {DateTime.Now:HH:mm:ss.fff}] {tag} | inst={GetHashCode()} group={_groupFilter} vis={AppWindow.IsVisible} " +
+                $"rect={r.left},{r.top} {r.right - r.left}x{r.bottom - r.top} open={_isPopupCurrentlyOpen} closing={_isClosing} loaded={_isLoaded} items={PopupItems.Count} fg={fgCls} cur={cu.X},{cu.Y}";
+            Debug.WriteLine(line);
+            try {
+                string path = System.IO.Path.Combine(AppContext.BaseDirectory, "trace.txt");
+                var fi = new System.IO.FileInfo(path);
+                if (fi.Exists && fi.Length > 400_000) System.IO.File.Delete(path);
+                System.IO.File.AppendAllText(path, line + Environment.NewLine);
+            }
+            catch { }
         }
         private static readonly SemaphoreSlim _openGate = new(1, 1);
 
         private int _openRequest;   // bumped on every request; only the newest waiting one runs
 
-        internal async Task OpenGroupAtAsync(string groupName, NativeMethods.POINT? at, bool fromClick, string source = "pinned") {
+        internal async Task OpenGroupAtAsync(string groupName, NativeMethods.POINT? at, bool fromClick, string source = "pinned", bool fromHover = false) {
+            Trace("open-request " + groupName + " hover=" + fromHover);
             int request = Interlocked.Increment(ref _openRequest);
             await _openGate.WaitAsync();
             bool held = true;
             void Release() { if (held) { held = false; _openGate.Release(); } }
             try {
-                if (request != Volatile.Read(ref _openRequest)) return;   // a newer press came in while waiting
-                await OpenGroupAtCoreAsync(groupName, at, fromClick, source, Release);
+                if (request != Volatile.Read(ref _openRequest)) { Trace("open-superseded " + groupName); return; }   // a newer press came in while waiting
+                await OpenGroupAtCoreAsync(groupName, at, fromClick, source, Release, fromHover);
             }
             finally { Release(); }
         }
-        internal async Task OpenGroupAtCoreAsync(string groupName, NativeMethods.POINT? at, bool fromClick, string source = "pinned", Action releaseGate = null) {
+        internal async Task OpenGroupAtCoreAsync(string groupName, NativeMethods.POINT? at, bool fromClick, string source = "pinned", Action releaseGate = null, bool fromHover = false) {
             Trace("open-enter " + groupName);
             if (_parentPopup == null) RootHost = this;
             bool sameGroupAsCurrent = string.Equals(_groupFilter, groupName, StringComparison.OrdinalIgnoreCase);
@@ -818,9 +857,16 @@ namespace AppGroup {
                 return;
             }
 
-            bool closedByThisClick = fromClick && sameSource && _lastClickAt != DateTime.MinValue
+            // Already showing this very group under the cursor: nothing to do (the cursor never left the icon).
+            if (fromHover && sameGroupAsCurrent && sameSource && _isPopupCurrentlyOpen && !_isClosing) {
+                Trace("hover-already-open");
+                return;
+            }
+            bool closedByThisClick = fromClick && !fromHover && sameSource && _lastClickAt != DateTime.MinValue
                 && _lastHiddenAt >= _lastClickAt - TimeSpan.FromMilliseconds(50);
-            if (sameGroupAsCurrent && sameSource && (_isPopupCurrentlyOpen || _isClosing || closedByThisClick)) return;
+            // A hover is not a click: the user never pressed anything, so the "this very click already closed it"
+            // and "same icon still open" tests must not swallow it (they exist to give a click toggle semantics).
+            if (!fromHover && sameGroupAsCurrent && sameSource && (_isPopupCurrentlyOpen || _isClosing || closedByThisClick)) return;
 
             // different group or different source while open: close the old one first
             if ((!sameGroupAsCurrent || !sameSource) && _isPopupCurrentlyOpen && !_isClosing) {
@@ -841,8 +887,10 @@ namespace AppGroup {
             _openSource = source;
             _openWasClick = fromClick;
             _ = Task.Run(() => Program.RecordLastGroup(groupName));
-            // Pinned-icon click: no point was sent, so snap the raw click to the center of the group's taskbar button
-            if (fromClick && at == null && _parentPopup == null && IsPointOnTaskbar(_lastClickPos)) {
+            // Pinned-icon click: no point was sent, so snap the raw click to the center of the group's taskbar button.
+            // With WinRust the bar paints its own buttons, so Explorer's (hidden) taskbar tree has no button at the
+            // icon the user actually clicked: keep the click point, which is that icon.
+            if (fromClick && at == null && _parentPopup == null && !WinRustBar.IsActive && IsPointOnTaskbar(_lastClickPos)) {
                 var click = _lastClickPos;
                 at = await Task.Run(() => {
                     try {
@@ -853,13 +901,34 @@ namespace AppGroup {
                     catch { return (NativeMethods.POINT?)null; }
                 });
             }
+            // Under WinRust the bar paints its own icons, so coordinates an extension reports from Explorer's
+            // hidden taskbar point somewhere else entirely (the popup then opens far from the icon). Drop such
+            // an anchor and fall back to the last real left click, which is the icon the user pressed.
+            if (WinRustBar.IsActive && WinRustBar.TryGet(out var winRustBar)) {
+                bool NearBar(NativeMethods.POINT p) =>
+                    p.X >= winRustBar.left && p.X <= winRustBar.right &&
+                    p.Y >= winRustBar.top - 60 && p.Y <= winRustBar.bottom + 40;
+                try {
+                    System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "posdiag.txt"),
+                        $"{DateTime.Now:HH:mm:ss.fff} [open] group={groupName} fromClick={fromClick} source={source} at={(at.HasValue ? $"{at.Value.X},{at.Value.Y}" : "null")} lastClick={_lastClickPos.X},{_lastClickPos.Y}{Environment.NewLine}");
+                }
+                catch { }
+                if (at.HasValue && !NearBar(at.Value) && NearBar(_lastClickPos)) at = null;
+                if (!NearBar(at ?? _lastClickPos) && NativeMethods.GetCursorPos(out var liveAnchor) && NearBar(liveAnchor))
+                    at = liveAnchor;
+            }
             _receivedCursorPos = at ?? _lastClickPos;
             _openAnchor = at ?? _lastClickPos;
             int seq = ++_openSeq;
 
-            var tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
-            if (tray != IntPtr.Zero) NativeMethods.ForceForegroundWindow(tray);
-            await Task.Delay(30);
+            // Explorer's hidden Shell_TrayWnd cannot become foreground under WinRust, and forcing it would make the
+            // focus check below believe the popup never got focus.
+            bool winRust = WinRustBar.IsActive;
+            if (!winRust) {
+                var tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                if (tray != IntPtr.Zero) NativeMethods.ForceForegroundWindow(tray);
+                await Task.Delay(30);
+            }
             NativeMethods.ForceForegroundWindow(this.GetWindowHandle());
             Trace("after-force-fg");
             await LoadConfiguration();
@@ -871,11 +940,79 @@ namespace AppGroup {
 
             await Task.Delay(250);
             if (seq != _openSeq) return;
+            // The bar that launched us may still own the foreground: that is not a reason to close the popup.
             if (_parentPopup == null && _isPopupCurrentlyOpen && !_isClosing && !_folderOpening &&
-                !IsAnywhereInChain(NativeMethods.GetForegroundWindow()))
+                !IsAnywhereInChain(NativeMethods.GetForegroundWindow()) &&
+                !(winRust && (IsForegroundTheBar() || CursorOnBarOrPopup()))) {
+                Trace("focus-check-close fg=" + NativeMethods.GetForegroundWindow());
                 CloseAllPopups();
+            }
         }
+        private static bool IsForegroundTheBar() {
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            if (fg == IntPtr.Zero || !WinRustBar.TryGet(out var bar)) return false;
+            // WinRust keeps a family of floating windows of its own (topbar_tip, topbar_preview, topbar_island,
+            // topbar_alttray ...). Any of them holding the foreground still means the bar is in charge, not that the
+            // user moved on to another app.
+            var cls = new System.Text.StringBuilder(64);
+            NativeMethods.GetClassName(fg, cls, 64);
+            if (cls.ToString().StartsWith("topbar", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!NativeMethods.GetWindowRect(fg, out var r)) return false;
+            return r.left == bar.left && r.top == bar.top && r.right == bar.right && r.bottom == bar.bottom;
+        }
+        /// <summary>Cancels the WinRust watchdog for this popup.</summary>
+        internal void DisposeWinRustWatch() {
+            if (_winRustWatch != null) { _winRustWatch.Stop(); _winRustWatch = null; }
+        }
+
+        /// <summary>True while the cursor rests on the WinRust bar or on any window of this process (the popup itself).
+        /// Under WinRust activation is not a reliable "still wanted" signal, the cursor position is.</summary>
+        private static bool CursorOnBarOrPopup() {
+            if (!NativeMethods.GetCursorPos(out var p)) return false;
+            if (WinRustBar.Contains(p)) return true;
+            IntPtr h = NativeMethods.WindowFromPoint(p);
+            if (h == IntPtr.Zero) return false;
+            NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+            return pid == (uint)Environment.ProcessId;
+        }
+
+        /// <summary>WinRust never gives the popup a lasting foreground, so the original "lost activation, close"
+        /// rule cannot be used. The watchdog closes the popup when the user clicks anywhere outside it, or when the
+        /// cursor has been away from both the bar and the popup for longer than a moment.</summary>
+        private void EnsureWinRustWatch() {
+            if (!WinRustBar.IsActive || _winRustWatch != null) return;
+            _winRustWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _winRustWatch.Tick += (s, e) => {
+                try {
+                    if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
+                    if (_lastClickAt > _shownAt && (DateTime.Now - _lastClickAt).TotalSeconds < 1.5) {
+                        var p = _lastClickPos;
+                        if (WinRustBar.Contains(p)) { _awayMs = 0; return; }   // on the bar: opening / switching is handled elsewhere
+                        IntPtr h = NativeMethods.WindowFromPoint(p);
+                        if (h != IntPtr.Zero) {
+                            NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+                            if (pid == (uint)Environment.ProcessId) { _awayMs = 0; return; }
+                        }
+                        Trace("watch-outside-click");
+                        CloseAllPopups();
+                        return;
+                    }
+                    if (CursorOnBarOrPopup()) { _awayMs = 0; return; }
+                    _awayMs += 200;
+                    if (_awayMs >= 1200) {
+                        Trace("watch-cursor-away");
+                        _awayMs = 0;
+                        CloseAllPopups();
+                    }
+                }
+                catch (Exception ex) { Debug.WriteLine("watch: " + ex.Message); }
+            };
+            _winRustWatch.Start();
+        }
+
         private static bool IsPointOnTaskbar(NativeMethods.POINT p) {
+            // WinRust's bar is its own window, not Shell_TrayWnd/Shell_SecondaryTrayWnd
+            if (WinRustBar.Contains(p)) return true;
             foreach (var cls in new[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" }) {
                 IntPtr h = IntPtr.Zero;
                 while ((h = NativeMethods.FindWindowEx(IntPtr.Zero, h, cls, null)) != IntPtr.Zero)
@@ -909,6 +1046,29 @@ namespace AppGroup {
 
             MainGrid.Background = null;
 
+            // The WinRust bar has its own palette and does not follow the Windows light/dark setting, so "Windows mode"
+            // can land on the opposite side of it. This option takes the bar's own backing colour (sampled from the
+            // bar on screen) as the popup's surface, and picks the text side that contrasts with it.
+            if (popupTheme == "WinRust" && WinRustBar.TryGetBarColor(out var barColor)) {
+                bool barDark = WinRustBar.IsDark(barColor);
+                ElementTheme barTheme = barDark ? ElementTheme.Dark : ElementTheme.Light;
+                // Switching the content theme re-realises every item template, which costs seconds with a large group.
+                // The bar's shade rarely changes, so only touch the theme when it actually differs from what is applied.
+                bool sameSurface = _barSurfaceApplied && _barSurfaceTheme == barTheme && SameShade(_barSurfaceColor, barColor);
+                if (!sameSurface) {
+                    if (Content is FrameworkElement barRoot)
+                        barRoot.RequestedTheme = barTheme;
+                    ApplyCardBrush(barTheme);
+                    MainGrid.Background = new SolidColorBrush(barColor);
+                    _barSurfaceTheme = barTheme;
+                    _barSurfaceColor = barColor;
+                    _barSurfaceApplied = true;
+                }
+                Trace($"theme WinRust barDark={barDark} color={barColor.R},{barColor.G},{barColor.B} same={sameSurface} sampleMs={WinRustBar.LastSampleMs}");
+                return;
+            }
+            _barSurfaceApplied = false;
+
             ElementTheme resolvedTheme = popupTheme switch {
                 "Light" => ElementTheme.Light,
                 "Dark" => ElementTheme.Dark,
@@ -920,6 +1080,10 @@ namespace AppGroup {
                 root.RequestedTheme = resolvedTheme;
             ApplyCardBrush(resolvedTheme);
         }
+
+        /// <summary>Whether two shades are close enough that swapping them would not be visible.</summary>
+        private static bool SameShade(Windows.UI.Color a, Windows.UI.Color b) =>
+            Math.Abs(a.R - b.R) <= 4 && Math.Abs(a.G - b.G) <= 4 && Math.Abs(a.B - b.B) <= 4;
 
         private ElementTheme ResolveWindowsModeTheme() {
             // Follows Windows mode (taskbar/start menu) — SystemUsesLightTheme
@@ -1419,6 +1583,10 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             }
 
             //DispatcherQueue.TryEnqueue(() => ApplyGroupLayout(headerPosition, layout, groupHeader));
+            // The bar's shade can change between opens (template, palette, bar opacity), and this window instance is
+            // reused for every group, so the surface colour is refreshed on each open rather than only on first load.
+            try { UpdateMainGridBackground(_uiSettings); }
+            catch (Exception themeEx) { Trace("theme-refresh-fail " + themeEx.Message); }
             ApplyGroupLayout(headerPosition, layout, groupHeader);
             MainGrid.UpdateLayout();
             bool useHorizontalLabels = _showLabels && _labelPosition == "Right";
@@ -1426,6 +1594,22 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
                 : _showLabels ? BUTTON_SIZE_WITH_LABEL : BUTTON_SIZE;
             int buttonHeight = useHorizontalLabels ? BUTTON_HEIGHT_HORIZONTAL_LABEL
                 : _showLabels ? BUTTON_SIZE_WITH_LABEL : BUTTON_SIZE;
+
+            NativeMethods.POINT? dpiTargetPoint = _parentPopup != null
+        ? _lastClickPos
+        : (_receivedCursorPos ?? (NativeMethods.GetCursorPos(out var liveCursor) ? liveCursor : (NativeMethods.POINT?)null));
+
+            var displayInfo = GetDisplayInformation(dpiTargetPoint);
+            float scaleFactor = displayInfo.Item1;
+
+            // A group may ask for more columns than the screen can show. The list only scrolls vertically, so columns
+            // past the screen edge would simply be cut off: drop to the widest count that still fits.
+            int workWidthDip = (int)(displayInfo.Item2 / scaleFactor);
+            int fitColumns = Math.Max(1, (workWidthDip - 40) / (buttonWidth + BUTTON_MARGIN * 2));
+            if (maxColumns > fitColumns) {
+                maxColumns = Math.Min(fitColumns, Math.Max(1, maxPathItems));
+                _currentColumns = maxColumns;
+            }
 
             int numberOfRows = (int)Math.Ceiling((double)maxPathItems / maxColumns);
             int dynamicWidth = maxColumns * (buttonWidth + BUTTON_MARGIN * 2);
@@ -1435,18 +1619,13 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
                 dynamicWidth = Math.Max(dynamicWidth, BUTTON_WIDTH_HORIZONTAL_LABEL + (BUTTON_MARGIN * 2));
 
             int dynamicHeight = numberOfRows * (buttonHeight + BUTTON_MARGIN * 2);
-            NativeMethods.POINT? dpiTargetPoint = _parentPopup != null
-        ? _lastClickPos
-        : (_receivedCursorPos ?? (NativeMethods.GetCursorPos(out var liveCursor) ? liveCursor : (NativeMethods.POINT?)null));
-
-            var displayInfo = GetDisplayInformation(dpiTargetPoint);
-            float scaleFactor = displayInfo.Item1;
 
             int scaledWidth = (int)(dynamicWidth * scaleFactor);
             int scaledHeight = (int)(dynamicHeight * scaleFactor);
             if (groupHeader) scaledHeight += (int)(40 * scaleFactor);
 
             int finalWidth = scaledWidth + (int)(30 * scaleFactor);
+            Trace($"layout cols={maxColumns}/{_currentColumns} items={maxPathItems} btn={buttonWidth} scale={scaleFactor} screenW={displayInfo.Item2} fit={fitColumns}");
             int finalHeight = scaledHeight + (int)(20 * scaleFactor);
             if (layout == "Card" && groupHeader) finalHeight += (int)(15 * scaleFactor);
             int screenHeight = (int)DisplayArea.Primary.WorkArea.Height;
@@ -1466,7 +1645,11 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             Trace("after-move-monitor");
             _windowHelper.SetSize(finalWidth, finalHeight);
             _windowHelper.IsAlwaysOnTop = true;
+            EnsureSubclassed();
             Trace("before-show");
+            _shownAt = DateTime.Now;
+            _awayMs = 0;
+            EnsureWinRustWatch();
             if (_parentPopup == null) _isPopupCurrentlyOpen = true;
             //  Debug.WriteLine($"[Init] pos={(_receivedCursorPos.HasValue ? $"{_receivedCursorPos.Value.X},{_receivedCursorPos.Value.Y}" : "null")} fromTaskbar={IsLaunchedFromTaskbar(_receivedCursorPos)} autoHide={NativeMethods.IsTaskbarAutoHide()}");
             if (_parentPopup != null) {
@@ -2779,12 +2962,22 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
 
         private bool _isLoaded = false;
         private bool _isCardLayout;
+        private DateTime _shownAt = DateTime.MinValue;   // when this popup last became visible (WinRust watchdog)
+        private DispatcherTimer _winRustWatch;
+        private int _awayMs;
 
 
         private async void Window_Activated(object sender, WindowActivatedEventArgs e) {
             if (e.WindowActivationState == WindowActivationState.Deactivated) {
                 Trace("deactivated");
                 if (_parentPopup != null) return;
+                // Under WinRust the bar is shown without activation and stays out of the foreground, so whatever app
+                // was in front takes the focus back a moment after the popup appears. Losing activation therefore says
+                // nothing about the user leaving the popup; the WinRust watchdog closes it on an outside click instead.
+                if (WinRustBar.IsActive) {
+                    Trace("deact-winrust-ignored");
+                    return;
+                }
                 if (_focusTimer != null) return;
                 if (_isClosing) return;
                 if (!this.AppWindow.IsVisible) return;
@@ -3136,12 +3329,20 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
                 : NativeMethods.MonitorFromWindow(WindowNative.GetWindowHandle(this), NativeMethods.MONITOR_DEFAULTTONEAREST);
 
             NativeMethods.GetDpiForMonitor(monitor, NativeMethods.MDT_EFFECTIVE_DPI, out uint dpiX, out _);
-            float scaleFactor = dpiX / 96f;
+            float scaleFactor = dpiX >= 48 ? dpiX / 96f : 1f;
 
-            var monitorInfo = new NativeMethods.MONITORINFOEX { cbSize = Marshal.SizeOf(typeof(NativeMethods.MONITORINFOEX)) };
-            NativeMethods.GetMonitorInfo(monitor, ref monitorInfo);
-            int screenWidth = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
-            int screenHeight = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
+            // MONITORINFO (the device-name variant) does not marshal reliably here and came back all zeros, which made
+            // callers that size things by screen width collapse to a single column. Use the plain struct, and fall back
+            // to the display area reported by WinUI if the monitor lookup still fails.
+            int screenWidth = 0;
+            int screenHeight = 0;
+            var monitorInfo = new NativeMethods.MONITORINFO { cbSize = (uint)Marshal.SizeOf(typeof(NativeMethods.MONITORINFO)) };
+            if (NativeMethods.GetMonitorInfo(monitor, ref monitorInfo)) {
+                screenWidth = monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left;
+                screenHeight = monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top;
+            }
+            if (screenWidth <= 0) screenWidth = (int)DisplayArea.Primary.WorkArea.Width;
+            if (screenHeight <= 0) screenHeight = (int)DisplayArea.Primary.WorkArea.Height;
             return new Tuple<float, int, int>(scaleFactor, screenWidth, screenHeight);
         }
     }

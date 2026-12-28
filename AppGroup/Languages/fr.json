@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "Sélectionnez le thème de la fenêtre contextuelle",
   "PopupThemeAppMode.Content": "Mode de l’application",
   "PopupThemeWindowsMode.Content": "Mode Windows",
+  "PopupThemeWinRust.Content": "Barre WinRust",
   "SettingsAccentBackground.Text": "Arrière-plan couleur d’accentuation",
   "SettingsAccentBackgroundDesc.Text": "Utilise la couleur d’accentuation de Windows comme arrière-plan de la fenêtre contextuelle",
   "SettingsAccentBackgroundInfo.Text": "Disponible uniquement lorsque le thème de la fenêtre contextuelle est défini sur Mode Windows",

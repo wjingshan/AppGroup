@@ -171,15 +171,19 @@ namespace AppGroup {
 
         // silent: start the new copy with --silent (a restart from a silent session must not open the main window)
         internal static void RestartApp(bool silent) {
+            int me = Environment.ProcessId;
             try {
                 string exe = Environment.ProcessPath;
                 string dir = Path.GetDirectoryName(exe);
                 string Q(string s) => s.Replace("'", "''");
 
-                // A helper waits for this process to exit, then starts the app again.
-                // Starting the new copy from here could clash with a single-instance check.
+                // A helper ends this process and then starts the app again.
+                // It terminates us instead of letting Application.Current.Exit() tear the WinUI windows
+                // down: that teardown makes csrss raise a 0xC0000005 hard error on this machine.
                 Process.Start(new ProcessStartInfo("powershell.exe",
-                    $"-NoProfile -WindowStyle Hidden -Command \"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; " +
+                    $"-NoProfile -WindowStyle Hidden -Command \"$p={me}; Start-Sleep -Milliseconds 700; " +
+                    $"if (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ Stop-Process -Id $p -Force }}; " +
+                    $"Start-Sleep -Milliseconds 600; " +
                     $"Start-Process -FilePath '{Q(exe)}' -WorkingDirectory '{Q(dir)}'{(silent ? " -ArgumentList '--silent'" : "")}\"") {
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -190,8 +194,10 @@ namespace AppGroup {
                 return;   // could not start the helper: stay running rather than quit
             }
             ExtensionManager.Shutdown();
-            Application.Current.Exit();
-            _ = Task.Delay(1500).ContinueWith(_ => Environment.Exit(0));   // fallback if Exit() leaves the process alive
+            // Hide our windows so the user sees nothing until the new copy takes over.
+            try { (Application.Current as App)?.HideWindowsForExit(); } catch { }
+            // No Exit()/Environment.Exit() here: the helper terminates the process, which keeps the
+            // DirectComposition teardown out of the path that csrss fails on.
         }
 
 

@@ -1,8 +1,8 @@
 {
   "id": "FolderPopup",
-  "name": "Folder Popup",
-  "description": "Open folders as a popup",
-  "version": "1.0.0",
+  "name": "文件夹弹窗",
+  "description": "以弹窗方式打开文件夹",
+  "version": "1.1.0",
   "author": "IanDiv",
   "changelog": [
     {
@@ -82,8 +82,8 @@
     {
       "key": "enableFolderHoverOpen",
       "type": "toggle",
-      "label": "Hover to open",
-      "description": "Open subfolders when hovering",
+      "label": "悬停打开",
+      "description": "悬停时打开子文件夹",
       "default": true,
       "category": "Behavior",
       "row": "hover"
@@ -91,8 +91,8 @@
     {
       "key": "hoverDelay",
       "type": "int",
-      "label": "Hover delay",
-      "description": "How long to hover a folder before its subpopup opens",
+      "label": "悬停延迟",
+      "description": "悬停多久后打开子弹窗",
       "default": 400,
       "min": 100,
       "max": 1500,
@@ -104,8 +104,8 @@
     {
       "key": "showIndicator",
       "type": "toggle",
-      "label": "Selection indicator",
-      "description": "Show a blue bar on the left of the folder whose subpopup is open",
+      "label": "选中指示条",
+      "description": "在已展开子弹窗的文件夹左侧显示蓝色条",
       "default": true,
       "category": "Behavior"
     }

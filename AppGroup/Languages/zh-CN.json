@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "选择弹出窗口使用的主题",
   "PopupThemeAppMode.Content": "应用模式",
   "PopupThemeWindowsMode.Content": "Windows 模式",
+  "PopupThemeWinRust.Content": "WinRust 任务栏",
   "SettingsAccentBackground.Text": "强调色背景",
   "SettingsAccentBackgroundDesc.Text": "使用 Windows 强调色作为弹出窗口背景",
   "SettingsAccentBackgroundInfo.Text": "仅在弹出窗口主题为 Windows 模式时可用",

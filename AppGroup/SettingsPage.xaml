@@ -239,6 +239,7 @@
                             <ComboBoxItem loc:Loc.Uid="ThemeDark"         Tag="Dark"/>
                             <ComboBoxItem loc:Loc.Uid="PopupThemeAppMode"   Tag="AppMode"/>
                             <ComboBoxItem loc:Loc.Uid="PopupThemeWindowsMode" Tag="WindowsMode"/>
+                            <ComboBoxItem loc:Loc.Uid="PopupThemeWinRust" Tag="WinRust"/>
                         </ComboBox>
                     </Grid>
                 </Border>

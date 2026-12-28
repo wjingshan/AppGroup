@@ -1,8 +1,8 @@
 {
   "id": "HoverOpen",
-  "name": "Hover to Open",
-  "description": "Open an AppGroup group by hovering its taskbar pinned icon or tray icon",
-  "version": "1.0.2",
+  "name": "悬停打开",
+  "description": "将鼠标悬停在任务栏固定图标或托盘图标上即可打开分组",
+  "version": "1.1.0",
   "author": "IanDiv",
   "changelog": [
     {
@@ -42,16 +42,16 @@
     {
       "key": "target",
       "type": "choice",
-      "label": "Hover target",
-      "description": "Which icons open a group on hover",
+      "label": "悬停目标",
+      "description": "哪些图标在悬停时打开分组",
       "options": [ "Taskbar pinned icon", "Tray icon", "Both" ],
       "default": "Taskbar pinned icon"
     },
     {
       "key": "delayMs",
       "type": "int",
-      "label": "Hover delay",
-      "description": "How long the cursor rests on a group icon before it opens",
+      "label": "悬停延迟",
+      "description": "鼠标停留在分组图标上多久后打开",
       "default": 600,
       "min": 100,
       "max": 1500,

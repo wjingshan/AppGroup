@@ -231,6 +231,11 @@ internal static class ExtensionManager {
     /// <summary>Counts an error for the extension and disables it after MaxFaults. Also callable from the host (e.g. ElementHost).</summary>
     public static void ReportFault(ExtensionEntry e, Exception ex) {
         Debug.WriteLine($"Fault {e.Id}: {ex}");
+        try {
+            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "extfaults.txt"),
+                $"{DateTime.Now:HH:mm:ss.fff} {e.Id} enabled={e.Enabled}{Environment.NewLine}{ex}{Environment.NewLine}{new string('-', 60)}{Environment.NewLine}");
+        }
+        catch { }
         if (_faults.AddOrUpdate(e.Id, 1, (_, n) => n + 1) < MaxFaults) return;
         if (!e.Enabled) return;
         e.Enabled = false;

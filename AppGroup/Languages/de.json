@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "Design des Popup-Fensters auswählen",
   "PopupThemeAppMode.Content": "App-Modus",
   "PopupThemeWindowsMode.Content": "Windows-Modus",
+  "PopupThemeWinRust.Content": "WinRust-Leiste",
   "SettingsAccentBackground.Text": "Hintergrund in Akzentfarbe",
   "SettingsAccentBackgroundDesc.Text": "Verwendet die Windows-Akzentfarbe als Popup-Hintergrund",
   "SettingsAccentBackgroundInfo.Text": "Nur verfügbar, wenn das Popup-Design auf Windows-Modus eingestellt ist",

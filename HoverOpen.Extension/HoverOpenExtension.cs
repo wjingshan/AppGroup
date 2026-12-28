@@ -58,6 +58,46 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
     {
         _groupNames = groups.Select(g => g.Name).ToArray();
         Start();
+        Task.Run(SelfCheck);
+    }
+
+    private static void Log(string s)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                      @"AppGroup\Extension\HoverOpen");
+            Directory.CreateDirectory(dir);
+            string f = Path.Combine(dir, "hoverdiag.txt");
+            var fi = new FileInfo(f);
+            if (fi.Exists && fi.Length > 300_000) return;
+            File.AppendAllText(f, $"{DateTime.Now:HH:mm:ss.fff} {s}{Environment.NewLine}");
+        }
+        catch { }
+    }
+
+    // Runs once per start: writes what the bar measurement sees, so a silent no-op can be diagnosed
+    // without moving the mouse.
+    private static void SelfCheck()
+    {
+        try
+        {
+            Log($"[self] target={_target} delay={_delayMs} groups=[{string.Join(",", _groupNames)}]");
+            if (!WinRustBar.TryGetBarRect(out var r)) { Log("[self] no topbar window"); return; }
+            Log($"[self] bar={r.Left},{r.Top} {r.Right - r.Left}x{r.Bottom - r.Top}");
+            if (WinRustBar.TryGetGroupBlock(out var blk, out var g))
+            {
+                Log($"[self] group={g} slot={blk.Left}..{blk.Right}");
+                int cy = (r.Top + r.Bottom) / 2;
+                var hits = new List<string>();
+                for (int x = blk.Left - 120; x <= blk.Right + 120; x += 20)
+                    hits.Add($"{x}:{WinRustBar.GroupAt(new System.Drawing.Point(x, cy)) ?? "-"}");
+                Log("[self] scan " + string.Join(" ", hits));
+            }
+            else Log("[self] group block not found");
+            Log("[self] grid " + WinRustBar.DumpGrid());
+        }
+        catch (Exception ex) { Log("[self] " + ex.GetType().Name + ": " + ex.Message); }
     }
 
     // May run on a non-UI thread after a fault, and when disabled/uninstalled/exiting.
@@ -109,7 +149,11 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
 
                 if (!PInvoke.GetCursorPos(out var pt)) continue;
 
-                if (!OverTaskbar(pt)) { inTaskbar = false; hovered = null; pinButton = null; suppress = false; rightSeen = false; continue; }
+                // WinRust replaces Explorer's bar with its own "topbar" window: no UI Automation
+                // children at all, so the bar and the icon under the cursor come from geometry.
+                bool onWinRust = WinRustBar.PointOnBar(pt);
+
+                if (!onWinRust && !OverTaskbar(pt)) { inTaskbar = false; hovered = null; pinButton = null; suppress = false; rightSeen = false; continue; }
 
                 if (!inTaskbar)
                 {
@@ -119,16 +163,31 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
                     trayNames = target == TargetTray || target == TargetBoth ? _groupNames : Array.Empty<string>();
                     dwell = _delayMs;
                     hovered = null;
+                    Log($"[enter] pt={pt.X},{pt.Y} winrust={onWinRust} target={target} pins={pins.HasGroups}");
                 }
-                if (!pins.HasGroups && trayNames.Length == 0) continue;
 
-                uia ??= CreateUia();
-                var (name, cls, button) = NameAt(uia, pt);
-                bool isTray = cls.StartsWith("SystemTray", StringComparison.OrdinalIgnoreCase)
-                              || cls == "ToolbarWindow32"
-                              || OverTrayFlyout(pt);
+                bool isTray = false;
+                string name = "";
+                IUIAutomationElement? button = null;
+                string? path;
+                if (onWinRust)
+                {
+                    path = WinRustBar.GroupAt(pt);
+                }
+                else
+                {
+                    if (!pins.HasGroups && trayNames.Length == 0) continue;
 
-                string? path = isTray ? MatchTray(trayNames, name) : pins.Match(name);
+                    uia ??= CreateUia();
+                    var (hitName, cls, btn) = NameAt(uia, pt);
+                    name = hitName;
+                    button = btn;
+                    isTray = cls.StartsWith("SystemTray", StringComparison.OrdinalIgnoreCase)
+                             || cls == "ToolbarWindow32"
+                             || OverTrayFlyout(pt);
+
+                    path = isTray ? MatchTray(trayNames, name) : pins.Match(name);
+                }
 
                 if (path == null) suppress = false;    // off any pin, later hovers fire normally
 
@@ -139,6 +198,7 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
                     since = Environment.TickCount64;
                     fired = suppress || rightSeen;
                     suppress = rightSeen = false;
+                    Log($"[path] {(path ?? "null")} at={pt.X},{pt.Y} fired={fired}");
                     continue;
                 }
 
@@ -153,14 +213,32 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
                 if (path != null && !fired && Environment.TickCount64 - since >= dwell - (isTray ? 0 : ScanLeadMs))
                 {
                     fired = true;
-                    if (!isTray && (pinButton == null || button == null || !uia.CompareElements(pinButton, button)
+                    if (onWinRust)
+                    {
+                        // Re-measure right before clicking: the bar may have re-laid out, and a click
+                        // on a wrong icon would launch an unrelated app.
+                        if (!PInvoke.GetCursorPos(out var still) || WinRustBar.GroupAt(still) != path) continue;
+                    }
+                    else if (!isTray && (pinButton == null || button == null || !uia!.CompareElements(pinButton, button)
                         || !CanClickPin(uia, pinButton, name, path, since + dwell, ct))) continue;
                     // Last check right before clicking: a right click in the last moments still cancels it.
                     if ((PInvoke.GetAsyncKeyState(SecondaryButton) & 0x8001) != 0) continue;
                     // Real click, not a launch: AppGroup positions its popup from the click.
-                    // Skip if the user already holds the primary button (dragging an icon, selecting...).
-                    int primary = PInvoke.GetAsyncKeyState(PrimaryButton);
-                    if (primary >= 0 && (isTray || (primary & 1) == 0)) ClickAtCursor();
+                    // Skip if the user already holds the button (dragging an icon, selecting...).
+                    // PrimaryButton follows the "swap primary and secondary buttons" setting.
+                    int left = PInvoke.GetAsyncKeyState(PrimaryButton);
+                    if (left >= 0 && (isTray || (left & 1) == 0))
+                    {
+                        Log($"[fire] {path} winrust={onWinRust} at={pt.X},{pt.Y}");
+                        // On WinRust a fake click is what keeps getting lost: tell AppGroup the group
+                        // instead, and only fall back to the click when its popup cannot be reached.
+                        string? group = onWinRust ? WinRustBar.GroupNameOf(path) : null;
+                        if (group != null && WinRustBar.OpenGroup(group, pt.X, pt.Y))
+                            Log($"[ipc] group={group} at={pt.X},{pt.Y}");
+                        else
+                            ClickAtCursor();
+                    }
+                    else Log($"[skip] {path} leftState={left}");
                 }
             }
             catch (Exception ex)

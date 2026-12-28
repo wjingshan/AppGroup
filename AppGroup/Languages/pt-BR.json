@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "Selecione o tema da janela pop-up",
   "PopupThemeAppMode.Content": "Modo do aplicativo",
   "PopupThemeWindowsMode.Content": "Modo do Windows",
+  "PopupThemeWinRust.Content": "Barra do WinRust",
   "SettingsAccentBackground.Text": "Fundo com cor de destaque",
   "SettingsAccentBackgroundDesc.Text": "Usa a cor de destaque do Windows como fundo do pop-up",
   "SettingsAccentBackgroundInfo.Text": "Disponível somente quando o tema do pop-up está definido como Modo do Windows",

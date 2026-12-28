@@ -77,7 +77,6 @@ namespace AppGroup {
             if (_initialized) return;
             _initialized = true;
             _owner = e.Parameter as MainWindow;
-
             _ = LoadGroupsAsync();
             SetupFileWatcher();
         }
@@ -393,6 +392,7 @@ namespace AppGroup {
             Debug.WriteLine($"Critical error loading groups: {ex.Message}");
         }
 
+
         public async Task LoadGroupsAsync() {
             if (!await _loadingSemaphore.WaitAsync(0)) return;
             try {
@@ -413,7 +413,6 @@ namespace AppGroup {
                     : ProcessGroupsSequentiallyAsync(groupDictionary, cts.Token);
 
                 var updatedGroupItems = await processingTask.ConfigureAwait(false);
-
                 DispatcherQueue.TryEnqueue(() => {
                     var activeIds = updatedGroupItems.Select(g => g.GroupId).ToHashSet();
                     var toRemove = GroupItems.Where(g => !activeIds.Contains(g.GroupId)).ToList();
@@ -749,3 +748,5 @@ namespace AppGroup {
         private void GroupListView_SelectionChanged(object sender, SelectionChangedEventArgs e) { }
     }
 }
+
+

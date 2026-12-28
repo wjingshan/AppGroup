@@ -28,6 +28,7 @@
   "SettingsPopupThemeDesc.Text": "Select the theme for the popup window",
   "PopupThemeAppMode.Content": "App mode",
   "PopupThemeWindowsMode.Content": "Windows mode",
+  "PopupThemeWinRust.Content": "WinRust bar",
   "SettingsAccentBackground.Text": "Accent color background",
   "SettingsAccentBackgroundDesc.Text": "Use Windows accent color as popup background",
   "SettingsAccentBackgroundInfo.Text": "Only available when popup theme is set to Windows mode",

@@ -455,6 +455,12 @@ public const int COINIT_APARTMENTTHREADED = 0x2;
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr WindowFromPoint(POINT pt);
+
         [DllImport("user32.dll")]
         public static extern bool UpdateWindow(IntPtr hWnd);
 
@@ -919,6 +925,57 @@ public const int COINIT_APARTMENTTHREADED = 0x2;
                 if (!GetMonitorInfo(monitor, ref mi)) { Debug.WriteLine("[Pos] GetMonitorInfo failed"); return; }
 
                 float dpiScale = GetDpiScaleForMonitor(monitor);
+
+                // WinRust hosts the taskbar itself: Explorer's AppBar edge and auto-hide state do not describe the bar
+                // on screen, so anchor the popup to the WinRust bar's own rectangle instead.
+                if (WinRustBar.TryGet(out RECT winRustBar)) {
+                    // Under WinRust the group is opened from an icon that the bar paints itself, so when that
+                    // happens the pointer is on the bar. An anchor that is nowhere near the bar (an extension
+                    // forwarding coordinates from Explorer's hidden taskbar, or a stale click) would fling the
+                    // popup to a random place: trust the live pointer whenever it sits on the bar.
+                    if (GetCursorPos(out POINT liveCursor)) {
+                        bool liveOnBar = liveCursor.X >= winRustBar.left && liveCursor.X <= winRustBar.right
+                                      && liveCursor.Y >= winRustBar.top - 40 && liveCursor.Y <= winRustBar.bottom + 40;
+                        bool anchorOnBar = cursor.X >= winRustBar.left && cursor.X <= winRustBar.right
+                                        && cursor.Y >= winRustBar.top - 60 && cursor.Y <= winRustBar.bottom + 40;
+                        try {
+                            System.IO.File.AppendAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "posdiag.txt"),
+                                $"{DateTime.Now:HH:mm:ss.fff} bar={winRustBar.left},{winRustBar.top},{winRustBar.right},{winRustBar.bottom} anchor={cursor.X},{cursor.Y}(onBar={anchorOnBar}) live={liveCursor.X},{liveCursor.Y}(onBar={liveOnBar}){Environment.NewLine}");
+                        }
+                        catch { }
+                        // Only fall back to the pointer when the anchor is not a point on the bar.
+                        if (liveOnBar && !anchorOnBar) cursor = liveCursor;
+                    }
+                    int gap = (int)Math.Round(6 * dpiScale);
+                    var edge = WinRustBar.EdgeOf(winRustBar, mi.rcMonitor);
+                    int bx = cursor.X - windowWidth / 2;
+                    int by;
+                    switch (edge) {
+                        case WinRustBar.Edge.Top:
+                            by = winRustBar.bottom + gap;
+                            break;
+                        case WinRustBar.Edge.Left:
+                            bx = winRustBar.right + gap;
+                            by = cursor.Y - windowHeight / 2;
+                            break;
+                        case WinRustBar.Edge.Right:
+                            bx = winRustBar.left - windowWidth - gap;
+                            by = cursor.Y - windowHeight / 2;
+                            break;
+                        default:
+                            by = winRustBar.top - windowHeight - gap;
+                            break;
+                    }
+                    if (bx < mi.rcMonitor.left) bx = mi.rcMonitor.left;
+                    if (bx + windowWidth > mi.rcMonitor.right) bx = mi.rcMonitor.right - windowWidth;
+                    if (by < mi.rcMonitor.top) by = mi.rcMonitor.top;
+                    if (by + windowHeight > mi.rcMonitor.bottom) by = mi.rcMonitor.bottom - windowHeight;
+                    Debug.WriteLine($"[Pos] WinRust bar={winRustBar.left},{winRustBar.top},{winRustBar.right},{winRustBar.bottom} edge={edge} → X={bx}, Y={by}");
+                    SetWindowPos(hWnd, IntPtr.Zero, bx, by, 0, 0,
+                        SWP_NOSIZE | SWP_NOZORDER | (show ? SWP_SHOWWINDOW : 0));
+                    return;
+                }
+
                 int baseTaskbarH = 52;
                 bool autoHide = IsTaskbarAutoHide();
                 TaskbarPosition tbPos = GetTaskbarPosition(mi);
