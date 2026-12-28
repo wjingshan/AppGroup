@@ -367,3 +367,10 @@ FodyWeavers.xsd
 # Local test extensions
 /DepProbe.Extension/
 /web/dist
+# local run artefacts / debug shots
+/AppGroup/Extension/.active
+/AppGroup/Extension/.running
+/AppGroup/appgroups.json
+/AppGroup/settings.json
+/AppGroup/usage_count.dat
+/*.png
