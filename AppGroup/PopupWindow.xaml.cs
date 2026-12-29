@@ -985,7 +985,19 @@ namespace AppGroup {
             _winRustWatch.Tick += (s, e) => {
                 try {
                     if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
-                    // 0) a click that landed in another group's slot is only a "switch" if a switch actually happens
+                    // 0a) a WinRust flyout (tray overflow / Alt-Tab) took over: clicks there bypass both input paths
+                    if (WinRustBar.IsInteractiveFlyoutForeground()) {
+                        if (_flyoutSince == DateTime.MinValue) { _flyoutSince = DateTime.Now; _flyoutOpenSeq = _openSeq; }
+                        else if (_openSeq == _flyoutOpenSeq &&
+                                 (DateTime.Now - _flyoutSince).TotalMilliseconds >= 250) {
+                            _flyoutSince = DateTime.MinValue;
+                            Trace("watch-flyout-close");
+                            CloseAllPopups();
+                            return;
+                        }
+                    }
+                    else _flyoutSince = DateTime.MinValue;
+                    // 0b) a click in another group's slot is only a "switch" if a switch actually happens
                     if (_pendingSlotCloseAt != DateTime.MinValue) {
                         if (_shownAt > _pendingSlotCloseAt) _pendingSlotCloseAt = DateTime.MinValue;   // reopened for that group
                         else if ((DateTime.Now - _pendingSlotCloseAt).TotalMilliseconds >= 350) {
@@ -1689,6 +1701,8 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             Trace("before-show");
             _shownAt = DateTime.Now;
             _awayMs = 0;
+            _flyoutSince = DateTime.MinValue;
+            _pendingSlotCloseAt = DateTime.MinValue;
             // Drop any press that already happened (typically the one that opened this popup), so the fallback in the
             // WinRust watchdog only sees clicks meant to dismiss it.
             if (WinRustBar.IsActive) _ = NativeMethods.GetAsyncKeyState(0x01);
@@ -3008,6 +3022,8 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
         private DateTime _shownAt = DateTime.MinValue;   // when this popup last became visible (WinRust watchdog)
         private DateTime _handledClickAt = DateTime.MinValue;   // last click the watchdog already acted on
         private DateTime _pendingSlotCloseAt = DateTime.MinValue;   // click in another group's slot: close unless it switches
+        private DateTime _flyoutSince = DateTime.MinValue;          // WinRust interactive flyout foreground since
+        private int _flyoutOpenSeq;
         private DispatcherTimer _winRustWatch;
         private int _awayMs;
 

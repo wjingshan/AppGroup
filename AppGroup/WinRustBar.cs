@@ -40,6 +40,21 @@ internal static class WinRustBar {
         return p.X >= r.left && p.X < r.right && p.Y >= r.top && p.Y < r.bottom;
     }
 
+    /// <summary>
+    /// True when one of WinRust's interactive flyouts (tray overflow, Alt-Tab, generic flyout) owns the foreground.
+    /// Clicks on those surfaces do not reach the low-level mouse hook path the same way and the cursor stays on the
+    /// bar, so the watchdog needs this explicit signal to dismiss a group popup. Tooltips and hover previews are
+    /// deliberately excluded: they appear while merely hovering and must not close the popup.
+    /// </summary>
+    public static bool IsInteractiveFlyoutForeground() {
+        IntPtr fg = NativeMethods.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        var cls = new System.Text.StringBuilder(64);
+        NativeMethods.GetClassName(fg, cls, 64);
+        string c = cls.ToString();
+        return c == "topbar_fly" || c == "topbar_trayfly" || c == "topbar_alttab";
+    }
+
     // ───────────── which group's icon sits at a given x ─────────────
 
     private static readonly object SlotGate = new();
