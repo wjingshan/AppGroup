@@ -976,6 +976,52 @@ namespace AppGroup {
             return pid == (uint)Environment.ProcessId;
         }
 
+        /// <summary>
+        /// Under WinRust a click on an empty stretch of the bar (or on a bar-owned surface) is frequently swallowed by
+        /// the bar window and never reaches either the low-level mouse hook or the GetAsyncKeyState fallback. The one
+        /// reliable signal is that the popup loses activation. We cannot close on that immediately because opening a
+        /// group runs focus/foreground churn and switching groups deactivates the old popup on purpose, so wait a
+        /// short moment and only close if no switch/reopen/sub-surface took over.
+        /// </summary>
+        private void ScheduleWinRustDeactivateClose() {
+            if (_parentPopup != null) return;
+            // Ignore focus churn in the first moments after showing (the original 250ms focus check plus margin);
+            // real dismiss clicks happen once the popup is stable.
+            if ((DateTime.Now - _shownAt).TotalMilliseconds < 600) { Trace("deact-winrust-young-skip"); return; }
+
+            _winRustDeactSeq = _openSeq;
+            _winRustDeactShown = _shownAt;
+            if (_winRustDeactTimer == null) {
+                _winRustDeactTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                _winRustDeactTimer.Tick += (s, e) => {
+                    _winRustDeactTimer.Stop();
+                    try {
+                        if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
+                        // A group switch or reopen happened while waiting: that flow owns the window now.
+                        if (_openSeq != _winRustDeactSeq || _shownAt != _winRustDeactShown) return;
+                        // Our own menu / folder flyout / focus-keeper dialog is taking focus temporarily.
+                        if (_isFlyoutOpen || _folderOpening || _focusTimer != null) return;
+                        IntPtr fg = NativeMethods.GetForegroundWindow();
+                        if (IsAnywhereInChain(fg)) return;
+                        // Cursor over one of our windows (extension popup etc.) even if not foreground.
+                        if (NativeMethods.GetCursorPos(out var cp)) {
+                            IntPtr under = NativeMethods.WindowFromPoint(cp);
+                            if (under != IntPtr.Zero) {
+                                NativeMethods.GetWindowThreadProcessId(under, out uint pid);
+                                if (pid == (uint)Environment.ProcessId) return;
+                            }
+                        }
+                        Trace("watch-deact-close fg=" + (fg == IntPtr.Zero ? "0" : fg.ToString()));
+                        CloseAllPopups();
+                    }
+                    catch (Exception ex) { Trace("deact-close-err " + ex.Message); }
+                };
+            }
+            _winRustDeactTimer.Stop();
+            _winRustDeactTimer.Start();
+            Trace("deact-winrust-scheduled");
+        }
+
         /// <summary>WinRust never gives the popup a lasting foreground, so the original "lost activation, close"
         /// rule cannot be used. The watchdog closes the popup when the user clicks anywhere outside it, or when the
         /// cursor has been away from both the bar and the popup for longer than a moment.</summary>
@@ -1703,6 +1749,7 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             _awayMs = 0;
             _flyoutSince = DateTime.MinValue;
             _pendingSlotCloseAt = DateTime.MinValue;
+            _winRustDeactTimer?.Stop();
             // Drop any press that already happened (typically the one that opened this popup), so the fallback in the
             // WinRust watchdog only sees clicks meant to dismiss it.
             if (WinRustBar.IsActive) _ = NativeMethods.GetAsyncKeyState(0x01);
@@ -3024,6 +3071,9 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
         private DateTime _pendingSlotCloseAt = DateTime.MinValue;   // click in another group's slot: close unless it switches
         private DateTime _flyoutSince = DateTime.MinValue;          // WinRust interactive flyout foreground since
         private int _flyoutOpenSeq;
+        private DispatcherTimer _winRustDeactTimer;                 // delayed close after WinRust deactivation
+        private int _winRustDeactSeq;
+        private DateTime _winRustDeactShown;
         private DispatcherTimer _winRustWatch;
         private int _awayMs;
 
@@ -3036,7 +3086,9 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
                 // was in front takes the focus back a moment after the popup appears. Losing activation therefore says
                 // nothing about the user leaving the popup; the WinRust watchdog closes it on an outside click instead.
                 if (WinRustBar.IsActive) {
-                    Trace("deact-winrust-ignored");
+                    // Do not close instantly (focus churn / group switch), but arm a short confirmation that the user
+                    // really dismissed the popup; the watchdog's click/flyout paths remain faster when they do fire.
+                    ScheduleWinRustDeactivateClose();
                     return;
                 }
                 if (_focusTimer != null) return;
@@ -3138,6 +3190,7 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             }
             else if (e.WindowActivationState == WindowActivationState.CodeActivated ||
                      e.WindowActivationState == WindowActivationState.PointerActivated) {
+                _winRustDeactTimer?.Stop();
                 HideFromSwitchers();
                 MainGrid.UpdateLayout();
 
