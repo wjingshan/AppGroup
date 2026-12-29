@@ -985,6 +985,16 @@ namespace AppGroup {
             _winRustWatch.Tick += (s, e) => {
                 try {
                     if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
+                    // 0) a click that landed in another group's slot is only a "switch" if a switch actually happens
+                    if (_pendingSlotCloseAt != DateTime.MinValue) {
+                        if (_shownAt > _pendingSlotCloseAt) _pendingSlotCloseAt = DateTime.MinValue;   // reopened for that group
+                        else if ((DateTime.Now - _pendingSlotCloseAt).TotalMilliseconds >= 350) {
+                            _pendingSlotCloseAt = DateTime.MinValue;
+                            Trace("watch-slot-click-close cur=" + _groupFilter);
+                            CloseAllPopups();
+                            return;
+                        }
+                    }
                     // 1) a click the low-level hook saw after this popup appeared
                     if (_lastClickAt > _shownAt && _lastClickAt != _handledClickAt) {
                         _handledClickAt = _lastClickAt;
@@ -1018,9 +1028,11 @@ namespace AppGroup {
             if (WinRustBar.Contains(p)) {
                 // A click on the bar closes the popup — unless it landed on another group's icon, which belongs to the
                 // extension: that click reopens the popup for the new group, so closing here would only add a flash.
-                // Pointing at a group icon while its own group is open is a toggle, so it closes.
+                // Pointing at a group icon while its own group is open is a toggle, so it closes. The slot range is
+                // wider than the icon, so this is only a reprieve: if no switch happens within a moment, it closes.
                 if (WinRustBar.TryGetSlotGroup(p.X, out string slotGroup) &&
                     !string.Equals(slotGroup, _groupFilter, StringComparison.OrdinalIgnoreCase)) {
+                    _pendingSlotCloseAt = DateTime.Now;
                     _awayMs = 0;
                     return false;
                 }
@@ -2995,6 +3007,7 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
         private bool _isCardLayout;
         private DateTime _shownAt = DateTime.MinValue;   // when this popup last became visible (WinRust watchdog)
         private DateTime _handledClickAt = DateTime.MinValue;   // last click the watchdog already acted on
+        private DateTime _pendingSlotCloseAt = DateTime.MinValue;   // click in another group's slot: close unless it switches
         private DispatcherTimer _winRustWatch;
         private int _awayMs;
 
