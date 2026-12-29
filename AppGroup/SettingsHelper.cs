@@ -87,8 +87,35 @@ namespace AppGroup {
         /// <summary>
         /// Ensures that the startup registry setting matches the configured setting
         /// </summary>
+        /// <summary>
+        /// WinRust 高权限任务栏下，自启由 HighestAvailable 计划任务 AppGroup 接管。
+        /// 只要该计划任务存在，就不再向 HKCU Run 写普通权限启动项，并清理已有 Run 值。
+        /// </summary>
+        public static bool HasElevatedStartupTask() {
+            try {
+                var psi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", "/Query /TN AppGroup") {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using var p = System.Diagnostics.Process.Start(psi);
+                if (p == null) return false;
+                p.StandardOutput.ReadToEnd();
+                p.StandardError.ReadToEnd();
+                if (!p.WaitForExit(3000)) { try { p.Kill(); } catch { } return false; }
+                return p.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
         private static async Task EnsureStartupSettingIsApplied() {
             try {
+                if (HasElevatedStartupTask()) {
+                    if (IsInStartupRegistry()) RemoveFromStartup();
+                    return;
+                }
+
                 bool isInRegistry = IsInStartupRegistry();
 
                 if (_currentSettings.RunAtStartup && !isInRegistry) {
@@ -110,6 +137,10 @@ namespace AppGroup {
 
         public static void AddToStartup() {
             try {
+                if (HasElevatedStartupTask()) {
+                    RemoveFromStartup();
+                    return;
+                }
                 string exePath = Process.GetCurrentProcess().MainModule.FileName;
                 string startupCommand = $"\"{exePath}\" --silent";
 

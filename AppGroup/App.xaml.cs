@@ -385,6 +385,7 @@ namespace AppGroup {
             NativeMethods.RegisterClassEx(ref wc);
             _standIn = NativeMethods.CreateWindowEx(0, className, "App Group", 0, 0, 0, 0, 0,
                 IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+            NativeMethods.AllowCopyDataFromLowerIntegrity(_standIn);
             if (_standIn == IntPtr.Zero) {
                 EnsureMainWindow();   // fall back to the old behavior
                 return;

@@ -357,6 +357,7 @@ namespace AppGroup {
         private void SubclassWindow() {
             _subclassProc = new NativeMethods.SubclassProc(SubclassProc);
             NativeMethods.SetWindowSubclass(_hwnd, _subclassProc, SUBCLASS_ID, IntPtr.Zero);
+            NativeMethods.AllowCopyDataFromLowerIntegrity(_hwnd);
         }
         private const uint WM_ENDSESSION = 0x0016;
         private IntPtr SubclassProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, IntPtr uIdSubclass, IntPtr dwRefData) {

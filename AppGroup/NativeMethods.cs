@@ -534,6 +534,18 @@ public const int COINIT_APARTMENTTHREADED = 0x2;
             IntPtr hWnd, int msg, int wParam, int lParam);
         // ────────────────────────────────────────────────────────────────────
 
+        // 提权（High IL）运行时，允许中权限的快捷方式/开始菜单进程把 WM_COPYDATA 发给本窗口。
+        // 仅放行 WM_COPYDATA 这一种系统定义的数据拷贝消息，不放开其它消息类型。
+        [DllImport("user32.dll")]
+        public static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr pChangeFilterInfo);
+
+        public static void AllowCopyDataFromLowerIntegrity(IntPtr hWnd) {
+            try {
+                if (hWnd != IntPtr.Zero)
+                    ChangeWindowMessageFilterEx(hWnd, (uint)WM_COPYDATA, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
+            } catch { }
+        }
+
         [DllImport("user32.dll")]
         public static extern bool PostMessage(
             IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);

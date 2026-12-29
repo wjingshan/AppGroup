@@ -41,6 +41,10 @@ namespace AppGroup {
 
             bool isSilent = HasSilentFlag(cmdArgs);
 
+            // 后台常驻启动若落到 Medium（例如手动双击或旧 HKCU Run），交给高权限计划任务重新拉起，
+            // 否则在 WinRust 管理员任务栏上收不到点击。此刻尚未建窗口，直接退出不会与 High 实例竞争。
+            if (isSilent && TryHandOffSilentToElevatedTask()) return;
+
             if (cmdArgs.Length <= 1 && !isSilent) {
                 IntPtr existingMainHWnd = NativeMethods.FindAppGroupWindow("App Group", excludeCurrentProcess: true);
                 if (existingMainHWnd != IntPtr.Zero) {
@@ -122,6 +126,23 @@ namespace AppGroup {
                 SynchronizationContext.SetSynchronizationContext(context);
                 _ = new App();
             });
+        }
+
+        private static bool TryHandOffSilentToElevatedTask() {
+            try {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var principal = new System.Security.Principal.WindowsPrincipal(id);
+                if (principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)) return false;
+                if (!SettingsHelper.HasElevatedStartupTask()) return false;
+
+                using var p = Process.Start(new ProcessStartInfo("schtasks.exe", "/Run /TN AppGroup") {
+                    UseShellExecute = false, CreateNoWindow = true
+                });
+                if (p == null) return false;
+                bool exited = p.WaitForExit(5000);
+                return exited && p.ExitCode == 0;
+            }
+            catch { return false; }
         }
         // Rebuilds every group's jump list by launching its shortcut with --sync-jumplist (see Main).
         // That costs one process per group, so it is skipped while nothing shown in the lists has changed.

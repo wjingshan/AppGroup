@@ -731,6 +731,7 @@ namespace AppGroup {
                 _subclassProc ??= new NativeMethods.SubclassProc(SubclassProc);
                 bool success = NativeMethods.SetWindowSubclass(_hwnd, _subclassProc, SUBCLASS_ID, IntPtr.Zero);
                 _subclassed = success;
+                NativeMethods.AllowCopyDataFromLowerIntegrity(_hwnd);
                 int err = success ? 0 : Marshal.GetLastWin32Error();
                 Trace($"subclass ok={success} hwnd=0x{_hwnd.ToInt64():X} err={err}");
             }
@@ -746,6 +747,7 @@ namespace AppGroup {
                 IntPtr cur = WindowNative.GetWindowHandle(this);
                 if (cur == IntPtr.Zero) return;
                 if (cur != _hwnd || !_subclassed) { _hwnd = cur; SubclassWindow(); }
+                NativeMethods.AllowCopyDataFromLowerIntegrity(cur);
             }
             catch (Exception ex) { Trace("ensuresub-ex " + ex.Message); }
         }
