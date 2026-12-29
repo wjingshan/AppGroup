@@ -130,6 +130,7 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
         bool fired = false;
         bool suppress = true;   // cursor may already be on the icon that was just clicked to start AppGroup
         bool rightSeen = false; // a right click happened since the last hover pass
+        bool wasDown = false;   // primary button state on the previous poll (rising-edge detection)
         long lastHeavy = 0;
 
         while (!ct.WaitHandle.WaitOne(PollMs))
@@ -142,6 +143,16 @@ public sealed class HoverOpenExtension : IAppGroupExtension, IGroupAware
                     rightSeen = true;
                     if (hovered != null) fired = true;
                 }
+
+                // topbar is elevated: AppGroup's own mouse hook / key polling cannot see presses on the bar.
+                // Report each press that happens on a bar surface so the host can dismiss its popup.
+                bool down = (PInvoke.GetAsyncKeyState(PrimaryButton) & 0x8000) != 0;
+                if (down && !wasDown && PInvoke.GetCursorPos(out var clickPt))
+                {
+                    if (WinRustBar.PointOnBar(clickPt))
+                        WinRustBar.NotifyBarClick(clickPt.X, clickPt.Y);
+                }
+                wasDown = down;
 
                 bool scanDue = pinButton != null && !fired && Environment.TickCount64 - since >= dwell - ScanLeadMs;
                 if (!scanDue && Environment.TickCount64 - lastHeavy < HeavyMs) continue;

@@ -2,7 +2,7 @@
   "id": "HoverOpen",
   "name": "悬停打开",
   "description": "将鼠标悬停在任务栏固定图标或托盘图标上即可打开分组",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "IanDiv",
   "changelog": [
     {

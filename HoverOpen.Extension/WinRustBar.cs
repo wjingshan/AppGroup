@@ -450,6 +450,41 @@ internal static class WinRustBar
     /// <summary>Handle of AppGroup's popup window, or zero when it is not up (it is hidden, not destroyed).</summary>
     internal static IntPtr FindPopupWindow() => FindWindowW(null, "Popup Window");
 
+    /// <summary>dwData value that tells AppGroup "the primary button went down on the bar at this point".</summary>
+    private const int BarClickCopyDataKind = 102;
+
+    /// <summary>
+    /// topbar runs elevated, so AppGroup's low-level mouse hook and its GetAsyncKeyState polling cannot observe
+    /// clicks on the bar. This extension owns its own polling thread, whose key-state reads are still valid:
+    /// it reports each press on a bar surface so the host can dismiss/switch its popup. Best effort, no launch.
+    /// </summary>
+    internal static void NotifyBarClick(int x, int y)
+    {
+        IntPtr hwnd = FindPopupWindow();
+        if (hwnd == IntPtr.Zero) return;
+        string message = "bar|" + x + "," + y;
+        var cds = new COPYDATASTRUCT
+        {
+            dwData = (IntPtr)BarClickCopyDataKind,
+            cbData = (message.Length + 1) * 2,
+            lpData = Marshal.StringToHGlobalUni(message)
+        };
+        try
+        {
+            IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf<COPYDATASTRUCT>());
+            try
+            {
+                Marshal.StructureToPtr(cds, p, false);
+                SendMessageTimeoutW(hwnd, WM_COPYDATA, IntPtr.Zero, p, SMTO_ABORTIFHUNG, 300, out _);
+                AppendLog($"[bar-click] {x},{y}");
+            }
+            finally { Marshal.FreeHGlobal(p); }
+        }
+        catch { }
+        finally { Marshal.FreeHGlobal(cds.lpData); }
+    }
+
+
     /// <summary>Tells AppGroup's popup to open <paramref name="group"/> anchored at the given screen point.
     /// Returns false when the popup window cannot be reached, so the caller can fall back to a click.</summary>
     internal static bool OpenGroup(string group, int x, int y)

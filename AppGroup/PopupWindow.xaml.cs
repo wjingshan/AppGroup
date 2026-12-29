@@ -404,12 +404,20 @@ namespace AppGroup {
                     0);
                 if (_mouseHookHandle == IntPtr.Zero) {
                     Debug.WriteLine($"Mouse hook failed: {Marshal.GetLastWin32Error()}");
+                    HookTrace("install-failed err=" + Marshal.GetLastWin32Error());
                     return;
                 }
+                HookTrace("install-ok tid=" + Environment.CurrentManagedThreadId);
                 // The callback is delivered through this message loop; it runs until the process exits.
                 while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0) { }
             }) { IsBackground = true, Name = "MouseHook", Priority = ThreadPriority.AboveNormal };
             _mouseHookThread.Start();
+        }
+        private static void HookTrace(string s) {
+            try {
+                string p = Path.Combine(AppContext.BaseDirectory, "hookdiag.txt");
+                File.AppendAllText(p, DateTime.Now.ToString("HH:mm:ss.fff") + " " + s + Environment.NewLine);
+            } catch { }
         }
         [StructLayout(LayoutKind.Sequential)]
         private struct HookThreadMessage {
@@ -428,7 +436,9 @@ namespace AppGroup {
                 var hook = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
                 _lastClickPos = hook.pt;
                 _lastClickAt = DateTime.Now;
+                HookTrace($"down {hook.pt.X},{hook.pt.Y}");
             }
+            else if (nCode >= 0 && (int)wParam == 0x0202) HookTrace("up");
             return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
         }
         private SizeInt32 GetOffscreenSize() {
@@ -752,11 +762,11 @@ namespace AppGroup {
                 try {
                     NativeMethods.COPYDATASTRUCT cds = (NativeMethods.COPYDATASTRUCT)Marshal.PtrToStructure(
                         lParam, typeof(NativeMethods.COPYDATASTRUCT));
-                    if (cds.dwData == (IntPtr)100 || cds.dwData == (IntPtr)101) {
+                    if (cds.dwData == (IntPtr)100 || cds.dwData == (IntPtr)101 || cds.dwData == (IntPtr)102) {
                         string raw = Marshal.PtrToStringUni(cds.lpData);
                         string groupName = raw;
                         NativeMethods.POINT? parsedClickPos = null;
-                        int kind = (int)cds.dwData;   // 100 = pinned icon click, 101 = hover open (HoverOpen extension)
+                        int kind = (int)cds.dwData;   // 100 = pinned click, 101 = hover open, 102 = bar click (from HoverOpen's poll thread)
                         Trace("copydata kind=" + kind + " raw=" + raw);
 
                         int sep = raw.IndexOf('|');
@@ -766,6 +776,16 @@ namespace AppGroup {
                             var parts = posStr.Split(',');
                             if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
                                 parsedClickPos = new NativeMethods.POINT { X = x, Y = y };
+                        }
+                        if (kind == 102) {
+                            // topbar runs elevated, so neither our mouse hook nor GetAsyncKeyState can see clicks on it.
+                            // HoverOpen polls the button itself on its own thread and forwards each press here.
+                            this.DispatcherQueue.TryEnqueue(() => {
+                                if (!_isPopupCurrentlyOpen || _isClosing || !parsedClickPos.HasValue) return;
+                                Trace("ext-bar-click");
+                                HandleWatchClick(parsedClickPos.Value);
+                            });
+                            return NativeMethods.DefSubclassProc(hWnd, msg, wParam, lParam);
                         }
                         //                   this.DispatcherQueue.TryEnqueue(async () => {
                         //                       if (_parentPopup == null) RootHost = this;
@@ -1026,11 +1046,21 @@ namespace AppGroup {
         /// rule cannot be used. The watchdog closes the popup when the user clicks anywhere outside it, or when the
         /// cursor has been away from both the bar and the popup for longer than a moment.</summary>
         private void EnsureWinRustWatch() {
-            if (!WinRustBar.IsActive || _winRustWatch != null) return;
+            if (!WinRustBar.IsActive) { Trace("watch-skip-no-winrust"); return; }
+            if (_winRustWatch != null) return;
             _winRustWatch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            Trace("watch-start");
             _winRustWatch.Tick += (s, e) => {
                 try {
                     if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
+                    if (DateTime.Now.Second % 2 == 0) {
+                        IntPtr fgNow = NativeMethods.GetForegroundWindow();
+                        var fgc = new System.Text.StringBuilder(64);
+                        NativeMethods.GetClassName(fgNow, fgc, 64);
+                        int ks = NativeMethods.GetAsyncKeyState(0x01);
+                        NativeMethods.GetCursorPos(out var cpNow);
+                        Trace($"tick-alive open={_isPopupCurrentlyOpen} fg={fgc} ks=0x{ks & 0xffff:x4} cur={cpNow.X},{cpNow.Y}");
+                    }
                     // 0a) a WinRust flyout (tray overflow / Alt-Tab) took over: clicks there bypass both input paths
                     if (WinRustBar.IsInteractiveFlyoutForeground()) {
                         if (_flyoutSince == DateTime.MinValue) { _flyoutSince = DateTime.Now; _flyoutOpenSeq = _openSeq; }
@@ -1076,7 +1106,7 @@ namespace AppGroup {
                         CloseAllPopups(immediate: true);
                     }
                 }
-                catch (Exception ex) { Debug.WriteLine("watch: " + ex.Message); }
+                catch (Exception ex) { Trace("watch-err " + ex.Message); }
             };
             _winRustWatch.Start();
         }

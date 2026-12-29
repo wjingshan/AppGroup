@@ -2,7 +2,7 @@
   "id": "GroupHotkeys",
   "name": "分组快捷键",
   "description": "用全局快捷键打开分组",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "IanDiv",
   "changelog": [
     {

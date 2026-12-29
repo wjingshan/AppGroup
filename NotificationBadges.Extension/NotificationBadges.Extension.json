@@ -2,7 +2,7 @@
   "id": "NotificationBadges",
   "name": "通知角标",
   "description": "分组内有应用收到通知时，在固定的分组上显示角标，并在弹窗内对应应用上显示红点",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "shawnm07",
   "changelog": [
     {

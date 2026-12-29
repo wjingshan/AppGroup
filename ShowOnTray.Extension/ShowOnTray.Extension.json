@@ -2,7 +2,7 @@
   "id": "ShowOnTray",
   "name": "在托盘中显示",
   "description": "在系统托盘中显示分组图标，并可点击打开",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "IanDiv",
   "website": "https://github.com/iandiv",
   "changelog": [
