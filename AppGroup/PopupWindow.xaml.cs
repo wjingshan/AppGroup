@@ -985,30 +985,20 @@ namespace AppGroup {
             _winRustWatch.Tick += (s, e) => {
                 try {
                     if (!_isPopupCurrentlyOpen || _isClosing || _parentPopup != null) return;
+                    // 1) a click the low-level hook saw after this popup appeared
                     if (_lastClickAt > _shownAt && _lastClickAt != _handledClickAt) {
                         _handledClickAt = _lastClickAt;
                         var p = _lastClickPos;
-                        if (WinRustBar.Contains(p)) {
-                            // A click on the bar closes the popup — unless it landed on another group's icon, which belongs
-                            // to the extension: that click reopens the popup for the new group, so closing here would only
-                            // add a flash. Pointing at a group icon while its own group is open is a toggle, so it closes.
-                            if (WinRustBar.TryGetSlotGroup(p.X, out string slotGroup) &&
-                                !string.Equals(slotGroup, _groupFilter, StringComparison.OrdinalIgnoreCase)) {
-                                _awayMs = 0;
-                                return;
-                            }
-                            Trace("watch-bar-click-close slot=" + _groupFilter);
-                            CloseAllPopups();
-                            return;
-                        }
-                        IntPtr h = NativeMethods.WindowFromPoint(p);
-                        if (h != IntPtr.Zero) {
-                            NativeMethods.GetWindowThreadProcessId(h, out uint pid);
-                            if (pid == (uint)Environment.ProcessId) { _awayMs = 0; return; }
-                        }
-                        Trace("watch-outside-click");
-                        CloseAllPopups();
-                        return;
+                        Trace($"click {p.X},{p.Y} onBar={WinRustBar.Contains(p)} slot={(WinRustBar.TryGetSlotGroup(p.X, out var sg) ? sg : "-")} cur={_groupFilter}");
+                        if (HandleWatchClick(p)) return;
+                    }
+                    // 2) fallback: the button went down since the last tick. GetAsyncKeyState's low bit is "pressed since
+                    // the previous call", so a click shorter than one tick is still seen. Draining it when the popup is
+                    // shown (see the show path) keeps the click that opened the popup from closing it right away.
+                    if ((NativeMethods.GetAsyncKeyState(0x01) & 0x0001) != 0 &&
+                        NativeMethods.GetCursorPos(out var live)) {
+                        Trace($"press {live.X},{live.Y} onBar={WinRustBar.Contains(live)} slot={(WinRustBar.TryGetSlotGroup(live.X, out var sg2) ? sg2 : "-")} cur={_groupFilter}");
+                        if (HandleWatchClick(live)) return;
                     }
                     if (CursorOnBarOrPopup()) { _awayMs = 0; return; }
                     _awayMs += 200;
@@ -1021,6 +1011,31 @@ namespace AppGroup {
                 catch (Exception ex) { Debug.WriteLine("watch: " + ex.Message); }
             };
             _winRustWatch.Start();
+        }
+
+        /// <summary>Acts on one click while the popup is up under WinRust. Returns true when the popup was closed.</summary>
+        private bool HandleWatchClick(NativeMethods.POINT p) {
+            if (WinRustBar.Contains(p)) {
+                // A click on the bar closes the popup — unless it landed on another group's icon, which belongs to the
+                // extension: that click reopens the popup for the new group, so closing here would only add a flash.
+                // Pointing at a group icon while its own group is open is a toggle, so it closes.
+                if (WinRustBar.TryGetSlotGroup(p.X, out string slotGroup) &&
+                    !string.Equals(slotGroup, _groupFilter, StringComparison.OrdinalIgnoreCase)) {
+                    _awayMs = 0;
+                    return false;
+                }
+                Trace("watch-bar-click-close cur=" + _groupFilter);
+                CloseAllPopups();
+                return true;
+            }
+            IntPtr h = NativeMethods.WindowFromPoint(p);
+            if (h != IntPtr.Zero) {
+                NativeMethods.GetWindowThreadProcessId(h, out uint pid);
+                if (pid == (uint)Environment.ProcessId) { _awayMs = 0; return false; }
+            }
+            Trace("watch-outside-click");
+            CloseAllPopups();
+            return true;
         }
 
         private static bool IsPointOnTaskbar(NativeMethods.POINT p) {
@@ -1662,6 +1677,9 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             Trace("before-show");
             _shownAt = DateTime.Now;
             _awayMs = 0;
+            // Drop any press that already happened (typically the one that opened this popup), so the fallback in the
+            // WinRust watchdog only sees clicks meant to dismiss it.
+            if (WinRustBar.IsActive) _ = NativeMethods.GetAsyncKeyState(0x01);
             EnsureWinRustWatch();
             if (_parentPopup == null) _isPopupCurrentlyOpen = true;
             //  Debug.WriteLine($"[Init] pos={(_receivedCursorPos.HasValue ? $"{_receivedCursorPos.Value.X},{_receivedCursorPos.Value.Y}" : "null")} fromTaskbar={IsLaunchedFromTaskbar(_receivedCursorPos)} autoHide={NativeMethods.IsTaskbarAutoHide()}");
