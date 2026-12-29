@@ -945,7 +945,7 @@ namespace AppGroup {
                 !IsAnywhereInChain(NativeMethods.GetForegroundWindow()) &&
                 !(winRust && (IsForegroundTheBar() || CursorOnBarOrPopup()))) {
                 Trace("focus-check-close fg=" + NativeMethods.GetForegroundWindow());
-                CloseAllPopups();
+                CloseAllPopups(immediate: true);
             }
         }
         private static bool IsForegroundTheBar() {
@@ -1012,7 +1012,7 @@ namespace AppGroup {
                             }
                         }
                         Trace("watch-deact-close fg=" + (fg == IntPtr.Zero ? "0" : fg.ToString()));
-                        CloseAllPopups();
+                        CloseAllPopups(immediate: true);
                     }
                     catch (Exception ex) { Trace("deact-close-err " + ex.Message); }
                 };
@@ -1038,7 +1038,7 @@ namespace AppGroup {
                                  (DateTime.Now - _flyoutSince).TotalMilliseconds >= 250) {
                             _flyoutSince = DateTime.MinValue;
                             Trace("watch-flyout-close");
-                            CloseAllPopups();
+                            CloseAllPopups(immediate: true);
                             return;
                         }
                     }
@@ -1049,7 +1049,7 @@ namespace AppGroup {
                         else if ((DateTime.Now - _pendingSlotCloseAt).TotalMilliseconds >= 350) {
                             _pendingSlotCloseAt = DateTime.MinValue;
                             Trace("watch-slot-click-close cur=" + _groupFilter);
-                            CloseAllPopups();
+                            CloseAllPopups(immediate: true);
                             return;
                         }
                     }
@@ -1073,7 +1073,7 @@ namespace AppGroup {
                     if (_awayMs >= 1200) {
                         Trace("watch-cursor-away");
                         _awayMs = 0;
-                        CloseAllPopups();
+                        CloseAllPopups(immediate: true);
                     }
                 }
                 catch (Exception ex) { Debug.WriteLine("watch: " + ex.Message); }
@@ -1095,7 +1095,7 @@ namespace AppGroup {
                     return false;
                 }
                 Trace("watch-bar-click-close cur=" + _groupFilter);
-                CloseAllPopups();
+                CloseAllPopups(immediate: true);
                 return true;
             }
             IntPtr h = NativeMethods.WindowFromPoint(p);
@@ -1104,7 +1104,7 @@ namespace AppGroup {
                 if (pid == (uint)Environment.ProcessId) { _awayMs = 0; return false; }
             }
             Trace("watch-outside-click");
-            CloseAllPopups();
+            CloseAllPopups(immediate: true);
             return true;
         }
 
@@ -1796,6 +1796,9 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
         private void HideAndResetSize() {
             Trace("hide-reset");
             this.Hide();
+            bool visAfter = true;
+            try { visAfter = this.AppWindow?.IsVisible ?? false; } catch { }
+            Trace("hide-done visAfter=" + visAfter + " extWin=" + ExtensionManager.HasWindow);
             var offscreen = GetOffscreenSize();
             _windowHelper.SetSize(offscreen.Width, offscreen.Height);
             NativeMethods.PositionWindowOffScreen(this.GetWindowHandle());
@@ -2988,10 +2991,10 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
                 _folderOpening = false;
             }
         }
-        internal async void CloseAllPopups() {
+        internal async void CloseAllPopups(bool immediate = false) {
             SetExtItem(null);
             _closeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Debug.WriteLine($"[Close] wasFromTaskbar={_wasLaunchedFromTaskbar}");
+            Debug.WriteLine($"[Close] wasFromTaskbar={_wasLaunchedFromTaskbar} immediate={immediate}");
             StopFocusTimer();
             ExtensionManager.CloseAll();
             CloseAllChildrenRecursive(_openSubPopups);
@@ -3001,7 +3004,8 @@ xmlns:x=""http://schemas.microsoft.com/winfx/2006/xaml"">
             _lastHiddenAt = DateTime.Now;
 
             var settings = await SettingsHelper.LoadSettingsAsync();
-            if (_wasLaunchedFromTaskbar && settings.EnableWindowSlideAnimation) {
+            // Dismiss-by-click/focus-loss under WinRust must disappear at once: the slide-down reads as "still open".
+            if (!immediate && _wasLaunchedFromTaskbar && settings.EnableWindowSlideAnimation) {
                 AnimateWindowSlideDown(this.GetWindowHandle(), () => {
                     DispatcherQueue.TryEnqueue(() => {
                         HideAndResetSize();
